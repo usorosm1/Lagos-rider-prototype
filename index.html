@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yaba Rider Early-Detection &amp; Delay-Reason Prototype (v4)</title>
+
+  <!-- Inter Font for Crisp Legibility -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Leaflet CSS & JS for Interactive Corridor Map -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #070d1d;
+      color: #f8fafc;
+    }
+
+    /* Dark-mode corridor map stage */
+    #corridor-map-stage {
+      position: relative;
+      width: 100%;
+      height: 450px;
+      background: radial-gradient(circle at 50% 45%, #162346 0%, #0b1329 68%, #070d1d 100%);
+      overflow: hidden;
+    }
+
+    @media (min-width: 1024px) {
+      #corridor-map-stage {
+        height: 550px;
+      }
+    }
+
+    #leaflet-corridor-map {
+      width: 100%;
+      height: 100%;
+      z-index: 10;
+      background: transparent;
+    }
+
+    .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(192deg) brightness(86%) contrast(106%) saturate(115%);
+    }
+
+    /* Subtle dark street grid fallback */
+    #fallback-corridor-grid {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+      opacity: 0.24;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+        repeating-linear-gradient(
+          -34deg,
+          rgba(96, 165, 250, 0.2) 0px,
+          rgba(96, 165, 250, 0.2) 2px,
+          transparent 2px,
+          transparent 68px
+        );
+      background-size: 44px 44px, 44px 44px, 140px 140px;
+    }
+
+    /* Four Color-Coded Rider Alert Pins */
+    .alert-pin {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      border: 3px solid #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .alert-pin:hover,
+    .alert-pin-selected {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.24), 0 10px 24px rgba(0, 0, 0, 0.72);
+    }
+
+    .alert-pin::after {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 9999px;
+      border: 2px solid currentColor;
+      opacity: 0.45;
+      animation: pulseRing 2.2s infinite ease-out;
+      pointer-events: none;
+    }
+
+    @keyframes pulseRing {
+      0% {
+        transform: scale(0.92);
+        opacity: 0.55;
+      }
+      100% {
+        transform: scale(1.38);
+        opacity: 0;
+      }
+    }
+
+    .pin-PARTY {
+      background-color: #a855f7;
+      color: #a855f7;
+    }
+    .pin-FIRE {
+      background-color: #ef4444;
+      color: #ef4444;
+    }
+    .pin-FLOOD {
+      background-color: #3b82f6;
+      color: #3b82f6;
+    }
+    .pin-POTHOLE {
+      background-color: #f59e0b;
+      color: #f59e0b;
+    }
+
+    .pin-glyph {
+      color: #ffffff;
+      line-height: 1;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    }
+
+    .pin-POTHOLE .pin-glyph {
+      color: #090d16;
+      text-shadow: none;
+    }
+
+    /* Emerald Opportunity Badge Pins */
+    .opp-pin {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      border: 2.5px solid #ffffff;
+      background-color: #10b981;
+      color: #06281e;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 900;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .opp-pin:hover,
+    .opp-pin-selected {
+      transform: scale(1.16);
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.35), 0 10px 22px rgba(0, 0, 0, 0.7);
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b1224;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #273556;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#070d1d] text-slate-100">
+
+  <!-- Sticky Top Header -->
+  <header class="border-b border-slate-800/90 bg-[#0b1328]/95 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-semibold">
+          <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">
+            Why It's Slow (Not Just a Red Line)
+          </span>
+          <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+            Chowdeck Early Talent &amp; HQ Strategy/Product Pitch
+          </span>
+          <span class="text-slate-400">Shiro St • Oweh St • Shoyinka St • Bajulaye Rd</span>
+        </div>
+        <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+          Yaba / Fadeyi / Jibowu Rider Early-Detection &amp; Delay-Reason Map
+        </h1>
+        <!-- Clear One-Line Proof-of-Work Note Upfront -->
+        <p class="text-xs text-emerald-300/95 font-medium">
+          Proof-of-Work Note: This is a prototype concept for existing rider/ops workflows and routing logic—not a new map or standalone app.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          id="btn-pick-location"
+          type="button"
+          class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition cursor-pointer"
+        >
+          Click Map to Drop Alert
+        </button>
+        <button
+          id="btn-open-report"
+          type="button"
+          class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/20 transition cursor-pointer"
+        >
+          + Rider Live Report
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex-1 space-y-5">
+
+    <!-- Early Talent & HQ Strategy/Product Pitch Framing + Explicit Delay Cause vs. Red Line Toggle -->
+    <section class="rounded-2xl bg-gradient-to-r from-[#111c3a] via-[#132042] to-[#0e1933] border border-slate-700/80 p-4 sm:p-5 space-y-4">
+      <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+        <div class="space-y-1.5 max-w-3xl">
+          <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">
+            Chowdeck Early Talent Pool &amp; HQ Strategy/Product Internship Pitch
+          </div>
+          <p class="text-xs sm:text-sm text-slate-200 leading-relaxed">
+            Standard map views only paint a generic <strong>red line</strong> when speed drops—this concept shows the <strong>exact operational cause</strong> on the street (ongoing street party blocking carriageway, fire service truck &amp; hose line, floodwater ponding, or deep pothole forcing a single-file crawl) so dispatchers, riders, and customers understand why a drop is delayed and where to route cleanly.
+          </p>
+        </div>
+
+        <!-- Explicit View Mode Toggle: Rider Delay Reason vs. Generic Red Line -->
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 bg-slate-950/75 p-1.5 rounded-xl border border-slate-700/90 shrink-0" role="group" aria-label="Delay Intelligence Mode">
+          <button
+            id="btn-view-reason"
+            type="button"
+            aria-pressed="true"
+            class="px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-emerald-500 text-slate-950 shadow-sm"
+          >
+            Why It's Slow (Rider Cause)
+          </button>
+          <button
+            id="btn-view-redline"
+            type="button"
+            aria-pressed="false"
+            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-300 hover:text-white"
+          >
+            Generic Red Line Only
+          </button>
+        </div>
+      </div>
+
+      <!-- Delay Cause vs. Generic Red Line Comparison Strip -->
+      <div id="comparison-banner" class="rounded-xl bg-slate-950/75 border border-emerald-500/35 p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div class="rounded-lg bg-rose-950/30 border border-rose-500/25 p-3">
+          <div class="font-extrabold uppercase tracking-wider text-rose-300 mb-1">
+            What a Generic Red Line Tells You
+          </div>
+          <p id="redline-explanation" class="text-slate-300 leading-relaxed">
+            "Slow traffic / red line on corridor." It does not tell dispatchers or riders whether a bike can pass along the edge, if a fire hose blocks the lane, if water will stall a bike, or if a pothole creates a single-file crawl.
+          </p>
+        </div>
+        <div class="rounded-lg bg-emerald-950/30 border border-emerald-500/30 p-3">
+          <div class="font-extrabold uppercase tracking-wider text-emerald-300 mb-1">
+            What Rider Early-Detection Tells You (Why It's Slow)
+          </div>
+          <p id="reason-explanation" class="text-emerald-100 leading-relaxed">
+            Pinpoints the exact reason—<strong>Ongoing Party</strong> (canopy/crowd block), <strong>Fire Service Operation</strong> (emergency truck/hose), <strong>Flood</strong> (water pooling), or <strong>Pothole</strong> (crater/crawl)—with delay minutes and a clean bypass.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Color-Coded Alert Filter Chips + Chowdeck Opportunities Toggle -->
+    <section class="rounded-2xl bg-[#0e1730] border border-slate-800 p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2" id="alert-filter-chips">
+        <button
+          type="button"
+          data-filter="ALL"
+          class="filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer bg-white text-slate-950 border-white"
+        >
+          All Alerts (<span id="count-ALL">0</span>)
+        </button>
+        <button
+          type="button"
+          data-filter="PARTY"
+          class="filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-purple-500/15 text-purple-200 border-purple-400/40 hover:bg-purple-500/25"
+        >
+          ● Ongoing Party (<span id="count-PARTY">0</span>)
+        </button>
+        <button
+          type="button"
+          data-filter="FIRE"
+          class="filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-red-500/15 text-red-200 border-red-400/40 hover:bg-red-500/25"
+        >
+          ● Fire Service Operation (<span id="count-FIRE">0</span>)
+        </button>
+        <button
+          type="button"
+          data-filter="FLOOD"
+          class="filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-blue-500/15 text-blue-200 border-blue-400/40 hover:bg-blue-500/25"
+        >
+          ● Flood (<span id="count-FLOOD">0</span>)
+        </button>
+        <button
+          type="button"
+          data-filter="POTHOLE"
+          class="filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-amber-500/15 text-amber-200 border-amber-400/40 hover:bg-amber-500/25"
+        >
+          ● Pothole (<span id="count-POTHOLE">0</span>)
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          id="btn-toggle-opportunities"
+          type="button"
+          aria-pressed="true"
+          class="px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:bg-emerald-500/30"
+        >
+          ◼ Chowdeck Opportunities: Shown (<span id="count-OPP">0</span>)
+        </button>
+      </div>
+    </section>
+
+    <!-- Map-Click Coordinate Prompt -->
+    <div id="pick-mode-banner" class="hidden rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 items-center justify-between gap-3">
+      <span>Click any spot on the street map to set coordinates and open the Rider Live Report form.</span>
+      <button id="btn-cancel-pick" type="button" class="underline font-bold text-white cursor-pointer">Cancel</button>
+    </div>
+
+    <!-- Non-blocking Status Banner -->
+    <div id="status-banner" class="hidden rounded-xl px-4 py-3 text-xs sm:text-sm font-medium border flex items-center justify-between gap-3">
+      <span id="status-banner-text"></span>
+      <button id="btn-dismiss-banner" type="button" class="text-xs font-bold underline cursor-pointer">Dismiss</button>
+    </div>
+
+    <!-- Main Workspace: Corridor Map + Segment Delay Breakdown (Left) & Pin Inspector + Opportunities + Feed (Right) -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- Left Column: Interactive Map + Corridor Segment Delay-Cause Breakdown -->
+      <div class="lg:col-span-7 space-y-5">
+        <div class="rounded-2xl bg-[#0e1730] border border-slate-800 overflow-hidden shadow-xl">
+          <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-white">Yaba / Shiro St / Oweh St / Shoyinka St / Bajulaye Rd Corridor</h2>
+              <p class="text-xs text-slate-400">Tap any color-coded alert or emerald opportunity pin to inspect why flow is affected</p>
+            </div>
+            <button
+              id="btn-reset-map"
+              type="button"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+            >
+              Reset View
+            </button>
+          </div>
+
+          <div id="corridor-map-stage">
+            <div id="fallback-corridor-grid" aria-hidden="true"></div>
+            <div id="leaflet-corridor-map"></div>
+          </div>
+
+          <div class="px-4 py-2.5 bg-[#0a1124] border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>Streets: Shiro St • Onayade St • Oweh St • Shoyinka St • Akinsoji St • Oniyo St • Alamu Ln • Lawal St • Bajulaye Rd • Isaac John St • Military Hospital</span>
+            <span class="font-semibold text-slate-300"><span id="visible-pins-count">0</span> pins visible</span>
+          </div>
+        </div>
+
+        <!-- Corridor Segment Delay-Cause Breakdown -->
+        <div class="rounded-2xl bg-[#0e1730] border border-slate-800 p-5 space-y-3.5 shadow-lg">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-extrabold text-white">Corridor Segment Delay-Cause Breakdown</h3>
+              <p class="text-xs text-slate-400">Exact reason for slowdown on each street segment vs. a blind red line</p>
+            </div>
+            <span id="segment-mode-pill" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+              Showing Root Cause + Delay
+            </span>
+          </div>
+          <div id="segment-breakdown-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        </div>
+      </div>
+
+      <!-- Right Column: Pin Inspector + Other Chowdeck Business Opportunities + Live Rider Feed -->
+      <div class="lg:col-span-5 space-y-5">
+
+        <!-- Inspector Card (Shows Explicit Delay Reason vs. Generic Red Line) -->
+        <div id="inspector-card" class="rounded-2xl bg-[#0e1730] border border-slate-800 p-5 space-y-4 shadow-lg">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <span id="inspector-tag" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border">
+                ● ON GOING PARTY
+              </span>
+              <h3 id="inspector-heading" class="text-lg font-extrabold text-white mt-2">
+                Street Canopy &amp; Crowd Spillover on Oweh St
+              </h3>
+              <p id="inspector-submeta" class="text-xs text-slate-400 mt-0.5">
+                Oweh St • Rider #YB-104 • 8 mins ago
+              </p>
+            </div>
+            <button
+              id="btn-center-selected"
+              type="button"
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer shrink-0"
+            >
+              Center Pin
+            </button>
+          </div>
+
+          <!-- Why It's Slow Box -->
+          <div class="rounded-xl bg-slate-950/75 border border-slate-800 p-3.5 space-y-1">
+            <div id="inspector-why-label" class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+              Why It's Slow (Rider-Verified Delay Reason)
+            </div>
+            <p id="inspector-description" class="text-sm text-slate-100 leading-relaxed">
+              Street party blocking carriageway with canopy and guest overflow narrowing Oweh St near the Shiro St turn.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800/90 p-3">
+              <div id="inspector-metric-1-label" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Estimated Delay</div>
+              <div id="inspector-metric-1-value" class="text-xs sm:text-sm font-bold text-amber-300 mt-1">
+                +7 to +11 mins delay
+              </div>
+            </div>
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800/90 p-3">
+              <div id="inspector-metric-2-label" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Recommended Action</div>
+              <div id="inspector-metric-2-value" class="text-xs sm:text-sm font-semibold text-slate-100 mt-1">
+                Bikes pass outer lane; tricycles reroute
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-emerald-950/35 border border-emerald-500/30 p-3.5">
+            <div id="inspector-action-label" class="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Suggested Bypass Route</div>
+            <div id="inspector-action-value" class="text-xs sm:text-sm font-medium text-emerald-100 mt-1">
+              Reroute via Shoyinka St and Akinsoji St toward Bajulaye Rd.
+            </div>
+          </div>
+        </div>
+
+        <!-- Other Chowdeck Business Opportunities (3 Demand Pockets) -->
+        <div class="rounded-2xl bg-[#0e1730] border border-emerald-500/30 p-5 space-y-3 shadow-lg">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-extrabold text-emerald-300">Other Chowdeck Business Opportunities</h3>
+              <p class="text-xs text-slate-400">Consumer &amp; platform demand plays along this corridor</p>
+            </div>
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+              Corridor Growth
+            </span>
+          </div>
+          <div id="opportunities-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Live Rider Alerts Feed -->
+        <div class="rounded-2xl bg-[#0e1730] border border-slate-800 p-5 space-y-3 shadow-lg">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-extrabold text-white">Live Rider Alerts Feed</h3>
+              <p class="text-xs text-slate-400">Tap any alert to inspect its delay cause and map pin</p>
+            </div>
+            <button
+              id="btn-inline-add"
+              type="button"
+              class="text-xs font-bold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+            >
+              + Add Alert
+            </button>
+          </div>
+          <div id="alerts-feed-list" class="space-y-2.5 max-h-64 overflow-y-auto pr-1"></div>
+        </div>
+
+      </div>
+    </section>
+  </main>
+
+  <!-- Rider Live Report Modal (Includes Specific Delay Reason Selector) -->
+  <div
+    id="report-modal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-title"
+  >
+    <div class="bg-[#0f1933] border border-slate-700 rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 id="modal-title" class="text-base sm:text-lg font-extrabold text-white">
+            Rider Live Report — Why Is It Slow?
+          </h3>
+          <p class="text-xs text-slate-400">Log the exact operational cause so dispatchers &amp; riders see more than a red line</p>
+        </div>
+        <button
+          id="btn-close-modal"
+          type="button"
+          class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm flex items-center justify-center cursor-pointer"
+          aria-label="Close modal"
+        >
+          ✕
+        </button>
+      </div>
+
+      <form id="live-report-form" class="space-y-3.5">
+        <div>
+          <label for="input-alert-type" class="block text-xs font-semibold text-slate-300 mb-1">
+            Alert Category (Color-Coded) *
+          </label>
+          <select
+            id="input-alert-type"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+          >
+            <option value="PARTY">🟣 ON GOING PARTY — Street party blocking carriageway</option>
+            <option value="FIRE">🔴 FIRE SERVICE OPERATION — Fire service truck &amp; hose line obstructing lane</option>
+            <option value="FLOOD">🔵 FLOOD — Deep water pooling / flooding slowing bikes</option>
+            <option value="POTHOLE">🟡 POTHOLE — Deep pothole bottleneck forcing single-file crawl</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="input-delay-reason" class="block text-xs font-semibold text-slate-300 mb-1">
+            Specific Delay Reason (Why It's Slow) *
+          </label>
+          <select
+            id="input-delay-reason"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+          >
+            <option value="Street party blocking carriageway with canopy &amp; guest overflow">Street party blocking carriageway with canopy &amp; guest overflow</option>
+            <option value="Fire service truck &amp; hose line obstructing active lane">Fire service truck &amp; hose line obstructing active lane</option>
+            <option value="Deep water pooling / flooding slowing bikes &amp; tricycles">Deep water pooling / flooding slowing bikes &amp; tricycles</option>
+            <option value="Deep pothole bottleneck forcing single-file crawl">Deep pothole bottleneck forcing single-file crawl</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="input-street" class="block text-xs font-semibold text-slate-300 mb-1">
+              Affected Street / Corridor *
+            </label>
+            <select
+              id="input-street"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            >
+              <option value="Shiro St">Shiro St</option>
+              <option value="Onayade St">Onayade St</option>
+              <option value="Oweh St">Oweh St</option>
+              <option value="Shoyinka St">Shoyinka St</option>
+              <option value="Akinsoji St">Akinsoji St</option>
+              <option value="Oniyo St">Oniyo St</option>
+              <option value="Alamu Ln">Alamu Ln</option>
+              <option value="Lawal St">Lawal St</option>
+              <option value="Bajulaye Rd">Bajulaye Rd</option>
+              <option value="Isaac John St">Isaac John St</option>
+              <option value="Military Hospital Axis">Military Hospital Axis</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="input-eta" class="block text-xs font-semibold text-slate-300 mb-1">
+              Estimated Delay
+            </label>
+            <input
+              id="input-eta"
+              type="text"
+              value="+7 to +11 mins delay"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="input-lat" class="block text-xs font-semibold text-slate-300 mb-1">
+              Latitude
+            </label>
+            <input
+              id="input-lat"
+              type="number"
+              step="0.0001"
+              value="6.5266"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            />
+          </div>
+          <div>
+            <label for="input-lng" class="block text-xs font-semibold text-slate-300 mb-1">
+              Longitude
+            </label>
+            <input
+              id="input-lng"
+              type="number"
+              step="0.0001"
+              value="3.3722"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label for="input-note" class="block text-xs font-semibold text-slate-300 mb-1">
+            Severity &amp; Field Note *
+          </label>
+          <textarea
+            id="input-note"
+            rows="2"
+            required
+            placeholder="Add extra detail on lane width, water depth, or rider passability..."
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+          ></textarea>
+        </div>
+
+        <div>
+          <label for="input-bypass" class="block text-xs font-semibold text-slate-300 mb-1">
+            Recommended Action / Bypass
+          </label>
+          <input
+            id="input-bypass"
+            type="text"
+            placeholder="e.g., Reroute via Shoyinka St -> Akinsoji St to Bajulaye Rd"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+          />
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button
+            id="btn-cancel-modal"
+            type="button"
+            class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer"
+          >
+            Drop Live Pin
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Compact Footer -->
+  <footer class="border-t border-slate-800/90 bg-[#080e1f] py-3.5 px-4 sm:px-6 text-center text-xs text-slate-400">
+    Chowdeck Early Talent Pool &amp; HQ Strategy/Product Pitch Prototype • Existing Rider/Ops Workflow Concept • Yaba / Fadeyi / Jibowu Corridor
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. ALERT CATEGORIES, ROOT DELAY CAUSES & CORRIDOR STREET COORDINATES
+    // =========================================================================
+    const ALERT_CONFIG = {
+      PARTY: {
+        key: 'PARTY',
+        label: 'ON GOING PARTY',
+        glyph: '🎉',
+        pinClass: 'pin-PARTY',
+        badgeClass: 'bg-purple-500/20 text-purple-200 border-purple-400/50',
+        titleClass: 'text-purple-400',
+        defaultReason: 'Street party blocking carriageway with canopy & guest overflow',
+        defaultEta: '+7 to +11 mins delay',
+        recommendedAction: 'Bikes use narrow outer edge; tricycles & multi-stop runs reroute',
+        defaultBypass: 'Reroute via Shoyinka St and Akinsoji St toward Bajulaye Rd'
+      },
+      FIRE: {
+        key: 'FIRE',
+        label: 'FIRE SERVICE OPERATION',
+        glyph: '🚒',
+        pinClass: 'pin-FIRE',
+        badgeClass: 'bg-red-500/20 text-red-200 border-red-400/50',
+        titleClass: 'text-red-400',
+        defaultReason: 'Fire service truck & hose line obstructing active lane',
+        defaultEta: '+12 to +18 mins if blocked',
+        recommendedAction: 'Immediate reroute — keep emergency vehicle & hose lane clear',
+        defaultBypass: 'Reroute via Onayade St and Lawal St toward Bajulaye Rd'
+      },
+      FLOOD: {
+        key: 'FLOOD',
+        label: 'FLOOD',
+        glyph: '🌊',
+        pinClass: 'pin-FLOOD',
+        badgeClass: 'bg-blue-500/20 text-blue-200 border-blue-400/50',
+        titleClass: 'text-blue-400',
+        defaultReason: 'Deep water pooling / flooding slowing bikes & tricycles',
+        defaultEta: '+6 to +9 mins delay',
+        recommendedAction: 'Avoid deep water pooling to prevent bike stall & cargo splash',
+        defaultBypass: 'Use Shoyinka St and Oniyo St inner corridor on higher ground'
+      },
+      POTHOLE: {
+        key: 'POTHOLE',
+        label: 'POTHOLE',
+        glyph: '🕳️',
+        pinClass: 'pin-POTHOLE',
+        badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/50',
+        titleClass: 'text-amber-400',
+        defaultReason: 'Deep pothole bottleneck forcing single-file crawl',
+        defaultEta: '+4 to +6 mins cautious pace',
+        recommendedAction: 'Slow down across broken asphalt; follow single-file passable line',
+        defaultBypass: 'Take smoother adjacent lane or cut via Oniyo St'
+      }
+    };
+
+    const CORRIDOR_STREETS = {
+      'Shiro St': [6.5284, 3.3736],
+      'Onayade St': [6.5292, 3.3712],
+      'Oweh St': [6.5266, 3.3722],
+      'Shoyinka St': [6.5252, 3.3734],
+      'Akinsoji St': [6.5245, 3.3749],
+      'Oniyo St': [6.5265, 3.3758],
+      'Alamu Ln': [6.5256, 3.3774],
+      'Lawal St': [6.5258, 3.3698],
+      'Bajulaye Rd': [6.5228, 3.3716],
+      'Isaac John St': [6.5219, 3.3756],
+      'Military Hospital Axis': [6.5214, 3.3732]
+    };
+
+    // Initial rider alerts with explicit "Why It's Slow" delay reasons
+    let alertsList = [
+      {
+        id: 'alert-party-1',
+        type: 'PARTY',
+        street: 'Oweh St',
+        lat: 6.5267,
+        lng: 3.3721,
+        rider: 'Rider #YB-104',
+        timeAgo: '8 mins ago',
+        delayReason: 'Street party blocking carriageway with canopy & guest overflow',
+        etaImpact: '+7 to +11 mins delay',
+        recommendedAction: ALERT_CONFIG.PARTY.recommendedAction,
+        note: 'Event canopy and parked guests narrow Oweh St near the Shiro St bend, turning two-way flow into a tight squeeze.',
+        bypass: 'Reroute via Shoyinka St and Akinsoji St to reach Bajulaye Rd smoothly.'
+      },
+      {
+        id: 'alert-fire-1',
+        type: 'FIRE',
+        street: 'Shiro St',
+        lat: 6.5283,
+        lng: 3.3735,
+        rider: 'Rider #YB-219',
+        timeAgo: '4 mins ago',
+        delayReason: 'Fire service truck & hose line obstructing active lane',
+        etaImpact: '+12 to +18 mins if blocked',
+        recommendedAction: ALERT_CONFIG.FIRE.recommendedAction,
+        note: 'Fire service appliance and hose line occupy the main lane on Shiro St while emergency response is active.',
+        bypass: 'Reroute via Onayade St and Lawal St toward Bajulaye Rd.'
+      },
+      {
+        id: 'alert-flood-1',
+        type: 'FLOOD',
+        street: 'Bajulaye Rd',
+        lat: 6.5229,
+        lng: 3.3715,
+        rider: 'Rider #YB-087',
+        timeAgo: '15 mins ago',
+        delayReason: 'Deep water pooling / flooding slowing bikes & tricycles',
+        etaImpact: '+6 to +9 mins delay',
+        recommendedAction: ALERT_CONFIG.FLOOD.recommendedAction,
+        note: 'Rainwater pooling along Bajulaye Rd near Lawal St forces riders to crawl carefully to avoid engine stall or splash.',
+        bypass: 'Use Shoyinka St and Oniyo St inner corridor to stay on drier ground.'
+      },
+      {
+        id: 'alert-pothole-1',
+        type: 'POTHOLE',
+        street: 'Shoyinka St',
+        lat: 6.5251,
+        lng: 3.3733,
+        rider: 'Rider #YB-152',
+        timeAgo: '21 mins ago',
+        delayReason: 'Deep pothole bottleneck forcing single-file crawl',
+        etaImpact: '+4 to +6 mins cautious pace',
+        recommendedAction: ALERT_CONFIG.POTHOLE.recommendedAction,
+        note: 'Deep pothole cluster on Shoyinka St approaching Akinsoji St forces riders into a single-file crawl to protect tires and cargo.',
+        bypass: 'Use the smoother inner line or cut via Oniyo St.'
+      }
+    ];
+
+    // Corridor segments for the "Corridor Segment Delay-Cause Breakdown" panel
+    const corridorSegments = [
+      {
+        id: 'seg-oweh',
+        segmentName: 'Oweh St (Shiro St Turn)',
+        type: 'PARTY',
+        delay: '+7–11 min',
+        rootCause: 'Street party blocking carriageway with canopy & guest overflow',
+        redLineText: 'Red line shown — looks like generic traffic slowdown',
+        action: 'Reroute via Shoyinka St → Akinsoji St'
+      },
+      {
+        id: 'seg-shiro',
+        segmentName: 'Shiro St (Mid-Corridor)',
+        type: 'FIRE',
+        delay: '+12–18 min',
+        rootCause: 'Fire service truck & hose line obstructing active lane',
+        redLineText: 'Red line shown — no indication of emergency truck/hose',
+        action: 'Bypass via Onayade St → Lawal St'
+      },
+      {
+        id: 'seg-bajulaye',
+        segmentName: 'Bajulaye Rd (Lawal St Link)',
+        type: 'FLOOD',
+        delay: '+6–9 min',
+        rootCause: 'Deep water pooling / flooding slowing bikes & tricycles',
+        redLineText: 'Red line shown — water depth & stall risk hidden',
+        action: 'Take Shoyinka St → Oniyo St dry route'
+      },
+      {
+        id: 'seg-shoyinka',
+        segmentName: 'Shoyinka St (Akinsoji Approach)',
+        type: 'POTHOLE',
+        delay: '+4–6 min',
+        rootCause: 'Deep pothole bottleneck forcing single-file crawl',
+        redLineText: 'Red line shown — crater & single-file crawl unclear',
+        action: 'Slow single-file line or cut via Oniyo St'
+      }
+    ];
+
+    // Three Other Chowdeck Business Opportunities (No Gas, No B2B)
+    const opportunitiesList = [
+      {
+        id: 'opp-campus-hostels',
+        code: 'C',
+        title: 'Campus & Hostel Late-Night / Exam-Week Drops',
+        street: 'Shiro St & Oweh St (Near Joint Universities Preliminary)',
+        lat: 6.5273,
+        lng: 3.3727,
+        demandWindow: '8:00 PM – 1:30 AM & Exam Peaks',
+        channelFit: 'Chowdeck Food + Chowstore Snacks/Drinks',
+        note: 'Students and hostel residents around Shiro St and Oweh St order late meals, study snacks, and exam essentials during evening study blocks and exam weeks.',
+        playbook: 'Use live street alerts to keep late-night campus & hostel runs on clear paths while batching nearby drops.'
+      },
+      {
+        id: 'opp-clinic-pharmacy',
+        code: 'P',
+        title: 'Clinic & Pharmacy Express Drops',
+        street: 'Military Hospital Axis & Bajulaye Rd',
+        lat: 6.5217,
+        lng: 3.3734,
+        demandWindow: 'Daytime & Urgent Evening Windows',
+        channelFit: 'Express Pharmacy / Care & Light Essentials',
+        note: 'Patients, caregivers, and households along the Military Hospital and Bajulaye Rd corridor need dependable, fast drop-offs without getting stuck in water or lane blockages.',
+        playbook: 'Route urgent daytime/evening care & food drops around flagged floods, potholes, and road closures.'
+      },
+      {
+        id: 'opp-batch-drop',
+        code: 'B',
+        title: 'Neighborhood Micro-Hub & Batch Drop Points',
+        street: 'Akinsoji St & Oniyo St Residential Cluster',
+        lat: 6.5254,
+        lng: 3.3752,
+        demandWindow: 'Lunch Rush & 6:00 PM – 9:30 PM Dinner Peak',
+        channelFit: 'Multi-Order Rider Batching',
+        note: 'High residential density across Akinsoji St and Oniyo St supports clustered multi-drop runs during lunch and dinner peaks.',
+        playbook: 'Group nearby residential stops and adjust sequence when a street party or pothole slows a turn.'
+      }
+    ];
+
+    // =========================================================================
+    // 2. STATE & RENDER FUNCTIONS
+    // =========================================================================
+    const MAP_CENTER = [6.526, 3.3725];
+    const MAP_ZOOM = 16;
+
+    let showDelayReason = true; // true = "Why It's Slow (Rider Cause)", false = "Generic Red Line Only"
+    let activeFilter = 'ALL';
+    let showOpportunities = true;
+    let selectedItem = { kind: 'alert', id: alertsList[0].id };
+    let pickModeEnabled = false;
+
+    let map = null;
+    let pinsLayer = null;
+
+    function notify(message, isWarn = false) {
+      const box = document.getElementById('status-banner');
+      const text = document.getElementById('status-banner-text');
+      text.textContent = message;
+      box.className = isWarn
+        ? 'rounded-xl px-4 py-3 text-xs sm:text-sm font-medium border flex items-center justify-between gap-3 bg-amber-500/15 border-amber-400/40 text-amber-200'
+        : 'rounded-xl px-4 py-3 text-xs sm:text-sm font-medium border flex items-center justify-between gap-3 bg-emerald-500/15 border-emerald-400/40 text-emerald-200';
+      box.classList.remove('hidden');
+    }
+
+    function getFilteredAlerts() {
+      if (activeFilter === 'ALL') return alertsList;
+      return alertsList.filter((a) => a.type === selectedFilter);
+    }
+
+    function createAlertIcon(typeKey, isSelected) {
+      const cfg = ALERT_CONFIG[typeKey] || ALERT_CONFIG.POTHOLE;
+      const selClass = isSelected ? 'alert-pin-selected' : '';
+      return L.divIcon({
+        className: '',
+        html: `<div class="alert-pin ${cfg.pinClass} ${selClass}" title="${cfg.label}"><span class="pin-glyph">${cfg.glyph}</span></div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+        popupAnchor: [0, -18]
+      });
+    }
+
+    function createOpportunityIcon(code, isSelected) {
+      const selClass = isSelected ? 'opp-pin-selected' : '';
+      return L.divIcon({
+        className: '',
+        html: `<div class="opp-pin ${selClass}" title="Chowdeck Business Opportunity">${code}</div>`,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
+        popupAnchor: [0, -16]
+      });
+    }
+
+    function updateModeToggleUI() {
+      const btnReason = document.getElementById('btn-view-reason');
+      const btnRedline = document.getElementById('btn-view-redline');
+      const pill = document.getElementById('segment-mode-pill');
+
+      if (showDelayReason) {
+        btnReason.setAttribute('aria-pressed', 'true');
+        btnRedline.setAttribute('aria-pressed', 'false');
+        btnReason.className = 'px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-emerald-500 text-slate-950 shadow-sm';
+        btnRedline.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-300 hover:text-white';
+        pill.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30';
+        pill.textContent = 'Showing Root Cause + Delay';
+      } else {
+        btnRedline.setAttribute('aria-pressed', 'true');
+        btnReason.setAttribute('aria-pressed', 'false');
+        btnRedline.className = 'px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-rose-500 text-white shadow-sm';
+        btnReason.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-300 hover:text-white';
+        pill.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-400/30';
+        pill.textContent = 'Generic Red Line View';
+      }
+    }
+
+    function updateCounters() {
+      document.getElementById('count-ALL').textContent = alertsList.length;
+      document.getElementById('count-PARTY').textContent = alertsList.filter((a) => a.type === 'PARTY').length;
+      document.getElementById('count-FIRE').textContent = alertsList.filter((a) => a.type === 'FIRE').length;
+      document.getElementById('count-FLOOD').textContent = alertsList.filter((a) => a.type === 'FLOOD').length;
+      document.getElementById('count-POTHOLE').textContent = alertsList.filter((a) => a.type === 'POTHOLE').length;
+      document.getElementById('count-OPP').textContent = opportunitiesList.length;
+
+      const oppBtn = document.getElementById('btn-toggle-opportunities');
+      oppBtn.setAttribute('aria-pressed', String(showOpportunities));
+      if (showOpportunities) {
+        oppBtn.className = 'px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:bg-emerald-500/30';
+        oppBtn.innerHTML = `◼ Chowdeck Opportunities: Shown (<span id="count-OPP">${opportunitiesList.length}</span>)`;
+      } else {
+        oppBtn.className = 'px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700';
+        oppBtn.innerHTML = `◻ Chowdeck Opportunities: Hidden (<span id="count-OPP">${opportunitiesList.length}</span>)`;
+      }
+    }
+
+    function renderSegmentBreakdown() {
+      const container = document.getElementById('segment-breakdown-list');
+      container.innerHTML = '';
+
+      corridorSegments.forEach((seg) => {
+        const cfg = ALERT_CONFIG[seg.type] || ALERT_CONFIG.POTHOLE;
+        const card = document.createElement('div');
+        card.className = 'rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 space-y-1.5';
+
+        if (showDelayReason) {
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold ${cfg.titleClass}">${cfg.glyph} ${seg.segmentName}</span>
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-800 text-amber-300">${seg.delay}</span>
+            </div>
+            <div class="text-xs font-semibold text-white">Why it's slow: ${seg.rootCause}</div>
+            <div class="text-[11px] text-emerald-300">Action: ${seg.action}</div>
+          `;
+        } else {
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-rose-400">━━ ${seg.segmentName}</span>
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-rose-950/60 text-rose-300 border border-rose-500/30">Red Line Only</span>
+            </div>
+            <div class="text-xs text-slate-300">${seg.redLineText}</div>
+            <div class="text-[11px] text-slate-400">Switch to "Why It's Slow" to see root cause &amp; bypass.</div>
+          `;
+        }
+
+        container.appendChild(card);
+      });
+    }
+
+    function renderMapPins() {
+      if (!map || !pinsLayer) return;
+      pinsLayer.clearLayers();
+
+      const visibleAlerts = getFilteredAlerts();
+      const visibleOpps = showOpportunities ? opportunitiesList : [];
+      document.getElementById('visible-pins-count').textContent = visibleAlerts.length + visibleOpps.length;
+
+      visibleAlerts.forEach((alertObj) => {
+        const cfg = ALERT_CONFIG[alertObj.type] || ALERT_CONFIG.POTHOLE;
+        const isSel = selectedItem.kind === 'alert' && selectedItem.id === alertObj.id;
+        const marker = L.marker([alertObj.lat, alertObj.lng], {
+          icon: createAlertIcon(alertObj.type, isSel)
+        });
+
+        const tooltipText = showDelayReason
+          ? `<strong>${cfg.label}</strong> (${alertObj.street}) — ${alertObj.delayReason} [${alertObj.etaImpact}]`
+          : `<strong>Red Line Zone</strong> (${alertObj.street}) — Generic congestion only`;
+
+        marker.bindTooltip(tooltipText, { direction: 'top' });
+        marker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          selectedItem = { kind: 'alert', id: alertObj.id };
+          renderAll();
+        });
+        marker.addTo(pinsLayer);
+      });
+
+      visibleOpps.forEach((oppObj) => {
+        const isSel = selectedItem.kind === 'opp' && selectedItem.id === oppObj.id;
+        const marker = L.marker([oppObj.lat, oppObj.lng], {
+          icon: createOpportunityIcon(oppObj.code, isSel)
+        });
+        marker.bindTooltip(`Opportunity: ${oppObj.title}`, { direction: 'top' });
+        marker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          selectedItem = { kind: 'opp', id: oppObj.id };
+          renderAll();
+        });
+        marker.addTo(pinsLayer);
+      });
+    }
+
+    function renderInspector() {
+      const visibleAlerts = getFilteredAlerts();
+      const visibleOpps = showOpportunities ? opportunitiesList : [];
+
+      let resolved = null;
+      if (selectedItem.kind === 'alert') {
+        const found = visibleAlerts.find((a) => a.id === selectedItem.id);
+        if (found) {
+          resolved = { kind: 'alert', data: found };
+        } else if (visibleAlerts[0]) {
+          selectedItem = { kind: 'alert', id: visibleAlerts[0].id };
+          resolved = { kind: 'alert', data: visibleAlerts[0] };
+        } else if (visibleOpps[0]) {
+          selectedItem = { kind: 'opp', id: visibleOpps[0].id };
+          resolved = { kind: 'opp', data: visibleOpps[0] };
+        }
+      } else {
+        const foundOpp = visibleOpps.find((o) => o.id === selectedItem.id);
+        if (foundOpp) {
+          resolved = { kind: 'opp', data: foundOpp };
+        } else if (visibleAlerts[0]) {
+          selectedItem = { kind: 'alert', id: visibleAlerts[0].id };
+          resolved = { kind: 'alert', data: visibleAlerts[0] };
+        }
+      }
+
+      const tagEl = document.getElementById('inspector-tag');
+      const headingEl = document.getElementById('inspector-heading');
+      const submetaEl = document.getElementById('inspector-submeta');
+      const whyLabelEl = document.getElementById('inspector-why-label');
+      const descEl = document.getElementById('inspector-description');
+      const m1Label = document.getElementById('inspector-metric-1-label');
+      const m1Val = document.getElementById('inspector-metric-1-value');
+      const m2Label = document.getElementById('inspector-metric-2-label');
+      const m2Val = document.getElementById('inspector-metric-2-value');
+      const actLabel = document.getElementById('inspector-action-label');
+      const actVal = document.getElementById('inspector-action-value');
+
+      if (!resolved) {
+        tagEl.className = 'inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border bg-slate-800 text-slate-300 border-slate-700';
+        tagEl.textContent = 'No Pin Selected';
+        headingEl.textContent = 'No pins match the active filter';
+        submetaEl.textContent = 'Click "All Alerts", toggle opportunities on, or add a live rider report';
+        whyLabelEl.textContent = 'Delay Status';
+        descEl.textContent = 'Select a pin on the map or click "+ Rider Live Report" to log a street update.';
+        m1Label.textContent = 'Estimated Delay';
+        m1Val.textContent = '—';
+        m2Label.textContent = 'Recommended Action';
+        m2Val.textContent = '—';
+        actLabel.textContent = 'Suggested Bypass Route';
+        actVal.textContent = '—';
+        return;
+      }
+
+      if (resolved.kind === 'alert') {
+        const a = resolved.data;
+        const cfg = ALERT_CONFIG[a.type] || ALERT_CONFIG.POTHOLE;
+
+        if (showDelayReason) {
+          tagEl.className = `inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border ${cfg.badgeClass}`;
+          tagEl.textContent = `${cfg.glyph} ${cfg.label}`;
+          headingEl.textContent = `${a.delayReason} (${a.street})`;
+          submetaEl.textContent = `${a.street} (${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}) • ${a.rider} • ${a.timeAgo}`;
+          whyLabelEl.textContent = "Why It's Slow (Rider-Verified Reason & Field Detail)";
+          descEl.textContent = `${a.delayReason} — ${a.note}`;
+          m1Label.textContent = 'Estimated Delay';
+          m1Val.textContent = a.etaImpact;
+          m2Label.textContent = 'Recommended Action';
+          m2Val.textContent = a.recommendedAction;
+          actLabel.textContent = 'Suggested Bypass Route';
+          actVal.textContent = a.bypass;
+        } else {
+          tagEl.className = 'inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border bg-rose-500/20 text-rose-200 border-rose-400/50';
+          tagEl.textContent = '━━ GENERIC RED LINE VIEW';
+          headingEl.textContent = `Congestion / Red Line on ${a.street}`;
+          submetaEl.textContent = `${a.street} (${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}) • Standard Map View`;
+          whyLabelEl.textContent = 'What Generic Red Line Shows';
+          descEl.textContent = 'Standard red line indicates slower movement on this street without explaining whether a street party, fire truck/hose, floodwater, or pothole caused it.';
+          m1Label.textContent = 'Generic Signal';
+          m1Val.textContent = 'Slowdown / Red Line';
+          m2Label.textContent = 'Cause Visibility';
+          m2Val.textContent = 'Hidden until toggled back';
+          actLabel.textContent = 'Switch Mode to Inspect';
+          actVal.textContent = 'Click "Why It\'s Slow (Rider Cause)" above to reveal the exact reason & bypass.';
+        }
+      } else {
+        const o = resolved.data;
+        tagEl.className = 'inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold border bg-emerald-500/20 text-emerald-200 border-emerald-400/50';
+        tagEl.textContent = '★ CHOWDECK BUSINESS OPPORTUNITY';
+        headingEl.textContent = o.title;
+        submetaEl.textContent = `${o.street} (${o.lat.toFixed(4)}, ${o.lng.toFixed(4)})`;
+        whyLabelEl.textContent = 'Corridor Demand & Operational Context';
+        descEl.textContent = o.note;
+        m1Label.textContent = 'Peak Demand Window';
+        m1Val.textContent = o.demandWindow;
+        m2Label.textContent = 'Chowdeck Channel Fit';
+        m2Val.textContent = o.channelFit;
+        actLabel.textContent = 'Execution Playbook';
+        actVal.textContent = o.playbook;
+      }
+    }
+
+    function renderLists() {
+      const oppContainer = document.getElementById('opportunities-list');
+      oppContainer.innerHTML = '';
+
+      if (!showOpportunities) {
+        oppContainer.innerHTML = '<div class="text-xs text-slate-400 py-2">Chowdeck Opportunities pins are hidden. Toggle them on above to view on the map.</div>';
+      } else {
+        opportunitiesList.forEach((opp) => {
+          const isSel = selectedItem.kind === 'opp' && selectedItem.id === opp.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isSel
+            ? 'w-full text-left rounded-xl p-3 border bg-emerald-950/45 border-emerald-400 transition cursor-pointer'
+            : 'w-full text-left rounded-xl p-3 border bg-slate-950/60 hover:bg-slate-900 border-slate-800/90 transition cursor-pointer';
+          btn.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-emerald-300">◼ ${opp.title}</span>
+              <span class="text-[11px] text-slate-400">${opp.demandWindow}</span>
+            </div>
+            <div class="text-xs text-slate-300 mt-1">${opp.street}</div>
+          `;
+          btn.addEventListener('click', () => {
+            selectedItem = { kind: 'opp', id: opp.id };
+            renderAll();
+            if (map) map.panTo([opp.lat, opp.lng], { animate: true });
+          });
+          oppContainer.appendChild(btn);
+        });
+      }
+
+      const feedContainer = document.getElementById('alerts-feed-list');
+      const visibleAlerts = getFilteredAlerts();
+      feedContainer.innerHTML = '';
+
+      if (visibleAlerts.length === 0) {
+        feedContainer.innerHTML = '<div class="text-xs text-slate-400 py-2">No live alerts match this filter.</div>';
+        return;
+      }
+
+      visibleAlerts.forEach((al) => {
+        const cfg = ALERT_CONFIG[al.type] || ALERT_CONFIG.POTHOLE;
+        const isSel = selectedItem.kind === 'alert' && selectedItem.id === al.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isSel
+          ? 'w-full text-left rounded-xl p-3 border bg-slate-800/95 border-slate-500 transition cursor-pointer'
+          : 'w-full text-left rounded-xl p-3 border bg-slate-950/60 hover:bg-slate-900 border-slate-800/90 transition cursor-pointer';
+
+        if (showDelayReason) {
+          btn.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold ${cfg.titleClass}">${cfg.glyph} ${cfg.label} • ${al.street}</span>
+              <span class="text-[11px] font-bold text-amber-300">${al.etaImpact}</span>
+            </div>
+            <div class="text-xs font-semibold text-white mt-1">Why it's slow: ${al.delayReason}</div>
+            <p class="text-xs text-slate-300 mt-1">${al.note}</p>
+          `;
+        } else {
+          btn.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-rose-400">━━ Red Line • ${al.street}</span>
+              <span class="text-[11px] text-slate-400">${al.timeAgo}</span>
+            </div>
+            <div class="text-xs text-slate-300 mt-1">Generic slowdown only — toggle "Why It's Slow" for cause &amp; bypass.</div>
+          `;
+        }
+
+        btn.addEventListener('click', () => {
+          selectedItem = { kind: 'alert', id: al.id };
+          renderAll();
+          if (map) map.panTo([al.lat, al.lng], { animate: true });
+        });
+        feedContainer.appendChild(btn);
+      });
+    }
+
+    function renderAll() {
+      updateModeToggleUI();
+      updateCounters();
+      renderSegmentBreakdown();
+      renderInspector();
+      renderLists();
+      renderMapPins();
+    }
+
+    // =========================================================================
+    // 3. MAP INITIALIZATION & MODAL / FILTER EVENTS
+    // =========================================================================
+    function initMap() {
+      try {
+        map = L.map('leaflet-corridor-map', {
+          center: MAP_CENTER,
+          zoom: MAP_ZOOM,
+          zoomControl: true
+        });
+
+        const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; OpenStreetMap contributors'
+        });
+
+        tiles.on('tileerror', () => {
+          document.getElementById('fallback-corridor-grid').style.opacity = '0.55';
+        });
+
+        tiles.addTo(map);
+        pinsLayer = L.layerGroup().addTo(map);
+
+        map.on('click', (e) => {
+          if (!pickModeEnabled) return;
+          const lat = Number(e.latlng.lat.toFixed(4));
+          const lng = Number(e.latlng.lng.toFixed(4));
+          document.getElementById('input-lat').value = lat;
+          document.getElementById('input-lng').value = lng;
+          setPickMode(false);
+          openModal();
+          notify(`Captured coordinates (${lat}, ${lng}). Select alert category and delay reason.`);
+        });
+
+        renderAll();
+      } catch (err) {
+        notify('Map tiles unavailable in offline preview; corridor grid and delay-reason cards remain interactive.', true);
+        renderAll();
+      }
+    }
+
+    function setPickMode(active) {
+      pickModeEnabled = active;
+      const banner = document.getElementById('pick-mode-banner');
+      const stage = document.getElementById('corridor-map-stage');
+      if (active) {
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
+        stage.style.cursor = 'crosshair';
+      } else {
+        banner.classList.add('hidden');
+        banner.classList.remove('flex');
+        stage.style.cursor = '';
+      }
+    }
+
+    const modalEl = document.getElementById('report-modal');
+    function openModal() {
+      modalEl.classList.remove('hidden');
+    }
+    function closeModal() {
+      modalEl.classList.add('hidden');
+    }
+
+    // Mode toggle buttons
+    document.getElementById('btn-view-reason').addEventListener('click', () => {
+      showDelayReason = true;
+      renderAll();
+    });
+
+    document.getElementById('btn-view-redline').addEventListener('click', () => {
+      showDelayReason = false;
+      renderAll();
+    });
+
+    // Category filter chips
+    document.querySelectorAll('.filter-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        selectedFilter = chip.getAttribute('data-filter');
+
+        document.querySelectorAll('.filter-chip').forEach((c) => {
+          const f = c.getAttribute('data-filter');
+          if (f === selectedFilter) {
+            c.className = 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer bg-white text-slate-950 border-white';
+          } else if (f === 'ALL') {
+            c.className = 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-slate-800/80 text-slate-200 border-slate-700 hover:bg-slate-800';
+          } else if (f === 'PARTY') {
+            c.className = 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-purple-500/15 text-purple-200 border-purple-400/40 hover:bg-purple-500/25';
+          } else if (f === 'FIRE') {
+            c.className = 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-red-500/15 text-red-200 border-red-400/40 hover:bg-red-500/25';
+          } else if (f === 'FLOOD') {
+            c.className = 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-blue-500/15 text-blue-200 border-blue-400/40 hover:bg-blue-500/25';
+          } else if (f === 'POTHOLE') {
+            c.className = 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-amber-500/15 text-amber-200 border-amber-400/40 hover:bg-amber-500/25';
+          }
+        });
+
+        renderAll();
+      });
+    });
+
+    // Toggle Chowdeck Opportunities
+    document.getElementById('btn-toggle-opportunities').addEventListener('click', () => {
+      showOpportunities = !showOpportunities;
+      renderAll();
+    });
+
+    // Sync street coordinates
+    document.getElementById('input-street').addEventListener('change', (e) => {
+      const coords = CORRIDOR_STREETS[e.target.value];
+      if (coords) {
+        document.getElementById('input-lat').value = coords[0].toFixed(4);
+        document.getElementById('input-lng').value = coords[1].toFixed(4);
+      }
+    });
+
+    // Sync default delay reason, ETA & bypass when alert category changes
+    document.getElementById('input-alert-type').addEventListener('change', (e) => {
+      const cfg = ALERT_CONFIG[e.target.value];
+      if (cfg) {
+        document.getElementById('input-delay-reason').value = cfg.defaultReason;
+        document.getElementById('input-eta').value = cfg.defaultEta;
+        document.getElementById('input-bypass').value = cfg.defaultBypass;
+      }
+    });
+
+    // Publish new rider live alert pin
+    document.getElementById('live-report-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      try {
+        const type = document.getElementById('input-alert-type').value;
+        const cfg = ALERT_CONFIG[type] || ALERT_CONFIG.POTHOLE;
+        const delayReason = document.getElementById('input-delay-reason').value || cfg.defaultReason;
+        const street = document.getElementById('input-street').value;
+        const etaImpact = document.getElementById('input-eta').value.trim() || cfg.defaultEta;
+        const latVal = parseFloat(document.getElementById('input-lat').value);
+        const lngVal = parseFloat(document.getElementById('input-lng').value);
+        const note = document.getElementById('input-note').value.trim();
+        const bypass = document.getElementById('input-bypass').value.trim() || cfg.defaultBypass;
+
+        const fallback = CORRIDOR_STREETS[street] || MAP_CENTER;
+        const lat = Number.isFinite(latVal) ? latVal : fallback[0];
+        const lng = Number.isFinite(lngVal) ? lngVal : fallback[1];
+
+        const created = {
+          id: `alert-${Date.now()}`,
+          type,
+          street,
+          lat,
+          lng,
+          rider: 'Rider #YB-LIVE',
+          timeAgo: 'Just now',
+          delayReason,
+          etaImpact,
+          recommendedAction: cfg.recommendedAction,
+          note,
+          bypass
+        };
+
+        alertsList.unshift(created);
+        selectedItem = { kind: 'alert', id: created.id };
+        showDelayReason = true;
+
+        if (selectedFilter !== 'ALL' && selectedFilter !== type) {
+          selectedFilter = 'ALL';
+          document.querySelectorAll('.filter-chip').forEach((c) => {
+            c.className = c.getAttribute('data-filter') === 'ALL'
+              ? 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer bg-white text-slate-950 border-white'
+              : 'filter-chip px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-slate-800/80 text-slate-200 border-slate-700 hover:bg-slate-800';
+          });
+        }
+
+        closeModal();
+        document.getElementById('live-report-form').reset();
+        document.getElementById('input-lat').value = CORRIDOR_STREETS['Shiro St'][0].toFixed(4);
+        document.getElementById('input-lng').value = CORRIDOR_STREETS['Shiro St'][1].toFixed(4);
+
+        renderAll();
+        if (map) {
+          map.setView([lat, lng], 17, { animate: true });
+        }
+        notify(`Published ${cfg.label} on ${street} — Reason: ${delayReason}`);
+      } catch (err) {
+        notify('Could not publish report. Please check your inputs and try again.', true);
+      }
+    });
+
+    // Modal & map button handlers
+    document.getElementById('btn-open-report').addEventListener('click', () => {
+      setPickMode(false);
+      openModal();
+    });
+    document.getElementById('btn-inline-add').addEventListener('click', () => {
+      setPickMode(false);
+      openModal();
+    });
+    document.getElementById('btn-close-modal').addEventListener('click', closeModal);
+    document.getElementById('btn-cancel-modal').addEventListener('click', closeModal);
+    modalEl.addEventListener('click', (e) => {
+      if (e.target === modalEl) closeModal();
+    });
+
+    document.getElementById('btn-pick-location').addEventListener('click', () => {
+      setPickMode(!pickModeEnabled);
+      if (pickModeEnabled) {
+        notify('Click any spot on the street map to set coordinates for your live alert.');
+      }
+    });
+    document.getElementById('btn-cancel-pick').addEventListener('click', () => setPickMode(false));
+
+    document.getElementById('btn-center-selected').addEventListener('click', () => {
+      if (!map) return;
+      if (selectedItem.kind === 'alert') {
+        const found = alertsList.find((a) => a.id === selectedItem.id);
+        if (found) map.setView([found.lat, found.lng], 17, { animate: true });
+      } else {
+        const foundOpp = opportunitiesList.find((o) => o.id === selectedItem.id);
+        if (foundOpp) map.setView([foundOpp.lat, foundOpp.lng], 17, { animate: true });
+      }
+    });
+
+    document.getElementById('btn-reset-map').addEventListener('click', () => {
+      if (map) map.setView(MAP_CENTER, MAP_ZOOM, { animate: true });
+    });
+
+    document.getElementById('btn-dismiss-banner').addEventListener('click', () => {
+      document.getElementById('status-banner').classList.add('hidden');
+    });
+
+    window.addEventListener('DOMContentLoaded', initMap);
+  </script>
+</body>
+</html>
